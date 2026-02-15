@@ -26,7 +26,13 @@ enum AudioConstants {
 
 private enum PromptTemplate {
     static let userPrefix = "<|user|>\n<|begin_of_audio|>"
-    static let userSuffix = "<|end_of_audio|>\nPlease transcribe this audio into text<|assistant|>\n"
+
+    static func userSuffix(language: String? = nil) -> String {
+        if let language, !language.isEmpty {
+            return "<|end_of_audio|>\nPlease transcribe this audio into \(language)<|assistant|>\n"
+        }
+        return "<|end_of_audio|>\nPlease transcribe this audio into text<|assistant|>\n"
+    }
 }
 
 // MARK: - LLaMA Components for STT
@@ -368,6 +374,7 @@ public class GLMASRModel: Module {
         temperature: Float = 0.0,
         topP: Float = 0.95,
         topK: Int = 0,
+        language: String? = nil,
         verbose: Bool = false
     ) -> STTOutput {
         guard let tokenizer = tokenizer else {
@@ -377,7 +384,7 @@ public class GLMASRModel: Module {
         let startTime = Date()
 
         // Prepare for generation
-        let (context, promptTokenCount) = prepareGeneration(audio: audio, tokenizer: tokenizer)
+        let (context, promptTokenCount) = prepareGeneration(audio: audio, tokenizer: tokenizer, language: language)
         var ctx = context
 
         // Generate tokens
@@ -428,18 +435,19 @@ public class GLMASRModel: Module {
         audio: MLXArray,
         maxTokens: Int = 128,
         temperature: Float = 0.0,
-        topP: Float = 0.95
+        topP: Float = 0.95,
+        language: String? = nil
     ) -> AsyncThrowingStream<STTGeneration, Error> {
         AsyncThrowingStream { continuation in
             do {
                 guard let tokenizer = self.tokenizer else {
                     throw STTError.modelNotInitialized("Tokenizer not loaded")
                 }
-                
+
                 let startTime = Date()
-                
+
                 // Prepare for generation
-                let (context, promptTokenCount) = self.prepareGeneration(audio: audio, tokenizer: tokenizer)
+                let (context, promptTokenCount) = self.prepareGeneration(audio: audio, tokenizer: tokenizer, language: language)
                 var ctx = context
                 
                 let prefillEndTime = Date()
@@ -681,7 +689,7 @@ public class GLMASRModel: Module {
     }
 
     /// Prepare generation context with audio encoding and prompt setup.
-    private func prepareGeneration(audio: MLXArray, tokenizer: Tokenizer) -> (GenerationContext, Int) {
+    private func prepareGeneration(audio: MLXArray, tokenizer: Tokenizer, language: String? = nil) -> (GenerationContext, Int) {
         // Preprocess audio to mel spectrogram
         let mel = preprocessAudio(audio)
 
@@ -692,7 +700,7 @@ public class GLMASRModel: Module {
         // Build prompt tokens
         var tokens = tokenizer.encode(text: PromptTemplate.userPrefix)
         tokens.append(contentsOf: Array(repeating: 0, count: audioLen))
-        tokens.append(contentsOf: tokenizer.encode(text: PromptTemplate.userSuffix))
+        tokens.append(contentsOf: tokenizer.encode(text: PromptTemplate.userSuffix(language: language)))
 
         let inputIds = MLXArray(tokens.map { Int32($0) }).expandedDimensions(axis: 0)
         let promptTokenCount = inputIds.shape[1]
